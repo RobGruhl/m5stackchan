@@ -15,3 +15,5 @@ __pycache__/
 /audio/voices/
 /audio/recordings/
 /docs/DEVICE_LOG.local.md
+StackChan-Backups/
+**/robot-[12]/manifest.json
