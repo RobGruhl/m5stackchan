@@ -1,5 +1,7 @@
 # StackChan Duet — Voice, Sound & Character Performance Engine
 
+> **Future experiment** · The current [Duet firmware](../README.md) is silent. Complete the [factory backup](BACKUP.md) and [first run](FIRST-RUN.md) first. The command examples here use Bash or a Mac shell. They are optional and do not belong in the Windows setup steps.
+
 *An extension design for the father-and-son M5Stack StackChan robotics project · December 25, 2026*
 
 ## Executive summary
@@ -26,19 +28,18 @@ Official sources:
 The M5Unified speaker API includes tones, WAV playback, raw PCM playback, volume control and virtual audio channels. For example, after the correct BSP/M5Unified initialization:
 
 ```cpp
-// Illustrative API usage; verify against the installed BSP/M5Unified version.
-M5.Speaker.begin();
-M5.Speaker.setVolume(64);  // Start lower on actual hardware.
-M5.Speaker.tone(880, 150); // Frequency in Hz, duration in ms.
+// Illustrative only. Call after the existing M5StackChan.begin() in a future experiment.
+M5.Speaker.setVolume(16);
+bool accepted = M5.Speaker.tone(880, 150); // Frequency in Hz, duration in ms.
 ```
 
 For a prepared WAV clip compiled into a persistent byte array:
 
 ```cpp
-M5.Speaker.playWav(hello_wav, sizeof(hello_wav));
+bool accepted = M5.Speaker.playWav(hello_wav, sizeof(hello_wav));
 ```
 
-The array needs to remain valid while playback is in progress. Verify initialization, return status, playback state, audio format support and stop behavior against the installed driver before adding actual firmware calls. Do not assume the maximum supported digital volume is appropriate for a small enclosure.
+Use either example in its own scope. Check the returned flag and keep the array alive until playback ends. [M5Unified 0.3.2](https://github.com/m5stack/M5Unified/blob/0.3.2/src/utility/Speaker_Class.inl#L1452-L1529) accepts ordinary mono or stereo PCM WAV files, including the 16-bit mono output below. Use a complete, validated WAV with a standard `fmt ` chunk before the audio. [M5StackChan.begin()](https://github.com/m5stack/StackChan-BSP/blob/1.1.1/src/M5StackChan.cpp#L20-L27) already calls `M5.begin()`. Check playback, volume and stop behavior on the actual device before adding audio to a routine. There is no tested speaker level yet.
 
 Four possible sound sources:
 
@@ -60,7 +61,7 @@ A procedural sound engine could use oscillators, pitch sweeps, vibrato, envelope
 
 ## 2. ElevenLabs: create high-quality source assets
 
-The current flagship model for expressive, produced speech is **Eleven v4** (API model ID `eleven_v4`). Use the quality model rather than its Turbo variant because assets are generated ahead of time.
+The example uses **Eleven v4** (API model ID `eleven_v4`) for pre-rendered speech. Recheck [model availability](https://elevenlabs.io/docs/overview/models), account access and pricing before spending credits.
 
 - [ElevenLabs text-to-speech models](https://elevenlabs.io/docs/overview/capabilities/text-to-speech)
 - [Eleven v4 and v4 Turbo](https://elevenlabs.io/v4)
@@ -77,14 +78,12 @@ Set the API key in a local environment variable or secret manager, and select a 
 
 ```bash
 # Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID privately first.
-curl --fail-with-body --silent --show-error \
+curl --fail --silent --show-error \
   -X POST "https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}?output_format=pcm_24000" \
   -H "xi-api-key: ${ELEVENLABS_API_KEY}" \
   -H "Content-Type: application/json" \
   --data '{"text":"[sighs] Oh. It is you again.","model_id":"eleven_v4"}' \
-  --output master.pcm
-
-# Only run after successful generation.
+  --output master.pcm &&
 ffmpeg -f s16le -ar 24000 -ac 1 -i master.pcm \
   -c:a pcm_s16le master.wav
 ```
@@ -422,18 +421,17 @@ The tooling should:
 
 | Item | Status |
 |---|---|
-| Baseline FFmpeg chain | Previously executed successfully on synthetic test signal |
-| Experimental virtual-bass chain | Previously executed successfully on synthetic test signal |
-| Output codec/sample rate/channels | Previously verified with FFprobe |
+| Baseline and experimental virtual-bass chains | Both ran again on a synthetic input with FFmpeg 9.0.2 on Mac. See [validation](VALIDATION.md#optional-audio-design). |
+| Output codec/sample rate/channels | FFprobe confirmed 24 kHz mono signed 16-bit PCM WAV on both outputs |
 | ElevenLabs current model and API documentation | Official documentation checked; no generation performed |
 | ElevenLabs account access, tier, voice selection and cost | To be determined by the user |
 | Actual assembled StackChan acoustic response | Not measured |
-| M5Unified API integration in Duet | Proposed; not compiled against the installed toolchain |
+| M5Unified API integration in Duet | Calls compiled in a separate M5CoreS3 check. Playback remains outside the Duet sketch. |
 | Actual PCM WAV playback and volume | Not tested on hardware |
 | Simultaneous speaker/microphone behavior | Hardware-/driver-dependent; verify |
 | Mouth synchronization and choreography | Proposed |
 | Robot-to-robot voice dialogue | Proposed |
-| Embedded asset capacity | Verify exact firmware partition and binary size |
+| Embedded asset capacity | The [tested Arduino build](BUILD.md) allows 3 MiB for the entire application, including any compiled audio arrays. Recheck size after every asset change. |
 | Mechanical gestures | Subject to the original project safety process; not authorized by the audio script |
 
 The point is to create a reusable pipeline, then tune it with empirical measurements and listening tests. The first successful milestone is two little robots with distinct voices, locally stored clips, expressive faces and lights — no additional hardware and no online dependency during their performance.

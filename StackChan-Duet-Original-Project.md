@@ -1,5 +1,7 @@
 # StackChan Duet — Original Firmware Project
 
+> **Historical notes** · The setup, safety instructions and test status below describe the original export. Use the [current workshop guide](README.md) and [back up each robot](docs/BACKUP.md) before any upload.
+
 *A father-and-son Christmas robotics laboratory · December 2026*
 
 This document exports the original StackChan Duet project discussion, alongside the actual project documentation from the archived starter firmware. It is the companion to the later audio-engine design, not a new firmware release.
