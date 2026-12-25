@@ -1,0 +1,6 @@
+{
+  "enabledPlugins": {
+    "pyright-lsp@Codex-plugins-official": true,
+    "ralph-wiggum@Codex-plugins-official": true
+  }
+}
