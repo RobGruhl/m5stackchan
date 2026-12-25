@@ -3,127 +3,292 @@
 #include <initializer_list>
 #include "Config.h"
 #include "Behavior.h"
+#include "Inputs.h"
 #include "Radio.h"
-using namespace duet;
-Brain brain;
-Nod nod;
-bool armed=false, locked=false, screenDown=false;
-uint32_t armedAt=0,lastFrame=0;
-M5Canvas canvas(&M5StackChan.Display());
-bool canvasOK=false;
-char command[24]; unsigned cmdLen=0; bool overflowed=false;
 
-void drawFace(uint32_t now){
-  Face f=brain.face(now);
-  auto bg=canvas.color565(11,20,31), ink=canvas.color565(175,238,225);
-  auto warm=canvas.color565(250,151,119);
-  canvas.fillScreen(bg);
-  canvas.setTextSize(1);canvas.setTextColor(ink,bg);
-  canvas.setCursor(10,10);canvas.printf("DUET %u   %s",ROBOT_ID,locked?"STOPPED":armed?"ARMED":"NO MOTION");
-  int y=97+f.bob;
-  for(int x: {101,219}){
-    x+=f.gaze;
-    if(f.blink||f.mood==Mood::Sleepy)canvas.fillRoundRect(x-23,y-3,46,6,3,ink);
-    else if(f.mood==Mood::Happy||f.mood==Mood::Hello){
-      canvas.fillCircle(x,y,23,ink);canvas.fillCircle(x,y+11,23,bg);
-    }else{canvas.fillRoundRect(x-17,y-25,34,50,14,ink);canvas.fillCircle(x+5,y-10,4,bg);}
-  }
-  if(f.mood==Mood::Curious)canvas.drawCircle(160,151,10,ink);
-  else if(f.mood==Mood::Sleepy)canvas.fillRoundRect(147,147,26,5,2,ink);
-  else{canvas.fillCircle(160,145,20,ink);canvas.fillRect(138,123,44,22,bg);}
-  if(f.mood==Mood::Happy||f.mood==Mood::Hello){canvas.fillCircle(68,133,7,warm);canvas.fillCircle(252,133,7,warm);}
-  canvas.setCursor(10,180);canvas.setTextSize(2);canvas.print(label(f.mood));
-  canvas.setTextSize(1);canvas.setCursor(10,220);canvas.print("LEFT: sleep RIGHT: hello BOTTOM: stop");
-  canvas.pushSprite(0,0);
-  // Dim breathing lights, or constant red when stopped.
-  if(locked)M5StackChan.showRgbColor(25,0,0);
-  else M5StackChan.showRgbColor(f.light.r,f.light.g,f.light.b);
+using namespace duet;
+
+Brain brain;
+ScreenInput screen;
+TopInput top;
+CommandLine command;
+Nod nod;
+bool armed = false;
+bool locked = false;
+bool canvasOK = false;
+bool radioReady = false;
+uint32_t armedAt = 0;
+uint32_t lastFrame = 0;
+
+const char* motionLabel() {
+  if (locked) return "STOPPED";
+  if (nod.active()) return "MOVING";
+  if (armed) return "ARMED";
+  return DUET_ENABLE_MOTION ? "DISARMED" : "MOTION OFF";
 }
-void stopMotion(){
-  // Latching stop; requires reset. Not a certified emergency stop.
-  nod.cancel();armed=false;locked=true;
+
+const char* radioLabel() {
+  if (!DUET_ENABLE_RADIO) return "OFF";
+  return radioReady ? "READY" : "UNAVAILABLE";
+}
+
+M5Canvas& faceBuffer() {
+  // Bind the sprite to the initialized display, after M5StackChan.begin().
+  static M5Canvas buffer(&M5StackChan.Display());
+  return buffer;
+}
+
+void drawFace(uint32_t now) {
+  M5Canvas& canvas = faceBuffer();
+  const auto bg = canvas.color565(11, 20, 31);
+  const auto ink = canvas.color565(175, 238, 225);
+  const auto warm = canvas.color565(250, 151, 119);
+  const auto red = canvas.color565(156, 35, 48);
+
+  canvas.fillScreen(bg);
+  if (locked) {
+    canvas.fillRect(0, 78, screenWidth, 54, red);
+    canvas.setTextColor(TFT_WHITE, red);
+    canvas.setTextSize(3);
+    canvas.drawCenterString("STOPPED", screenWidth / 2, 93);
+    canvas.setTextColor(ink, bg);
+    canvas.setTextSize(2);
+    canvas.drawCenterString("Reset to resume", screenWidth / 2, 153);
+    canvas.pushSprite(0, 0);
+    return;
+  }
+
+  const Face f = brain.face(now);
+  canvas.setTextSize(1);
+  canvas.setTextColor(ink, bg);
+  canvas.setCursor(10, 9);
+  canvas.printf("DUET %u    %s    RADIO %s", ROBOT_ID, motionLabel(), radioLabel());
+
+  // Eyes, mouth and cheeks. Change the Happy branch for a first experiment.
+  const int y = 83 + f.bob;
+  for (int x : {101, 219}) {
+    x += f.gaze;
+    if (f.blink || f.mood == Mood::Sleepy) {
+      canvas.fillRoundRect(x - 23, y - 3, 46, 6, 3, ink);
+    } else if (f.mood == Mood::Happy || f.mood == Mood::Hello) {
+      canvas.fillCircle(x, y, 23, ink);
+      canvas.fillCircle(x, y + 11, 23, bg);
+    } else {
+      canvas.fillRoundRect(x - 17, y - 25, 34, 50, 14, ink);
+      canvas.fillCircle(x + 5, y - 10, 4, bg);
+    }
+  }
+  if (f.mood == Mood::Curious) {
+    canvas.drawCircle(160, 129, 10, ink);
+  } else if (f.mood == Mood::Sleepy) {
+    canvas.fillRoundRect(147, 125, 26, 5, 2, ink);
+  } else {
+    canvas.fillCircle(160, 123, 20, ink);
+    canvas.fillRect(138, 101, 44, 22, bg);
+  }
+  if (f.mood == Mood::Happy || f.mood == Mood::Hello) {
+    canvas.fillCircle(68, 119, 7, warm);
+    canvas.fillCircle(252, 119, 7, warm);
+  }
+
+  canvas.setTextSize(2);
+  canvas.drawCenterString(label(f.mood), screenWidth / 2, 154);
+  canvas.setTextSize(1);
+  canvas.drawCenterString(f.mood == Mood::Sleepy ? "WAKE" : "SLEEP", 80, 187);
+  canvas.drawCenterString("HELLO", 240, 187);
+  canvas.fillRect(0, stopTop, screenWidth, screenHeight - stopTop, red);
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE, red);
+  canvas.drawCenterString("STOP", screenWidth / 2, stopTop + 10);
+  canvas.pushSprite(0, 0);
+  M5StackChan.showRgbColor(f.light.r, f.light.g, f.light.b);
+}
+
+void stopMotion() {
+  // Latching software stop. The battery can keep the robot powered after USB removal.
+  if (locked) return;
+  nod.cancel();
+  armed = false;
+  locked = true;
 #if DUET_ENABLE_MOTION
   M5StackChan.Motion.stop();
   M5StackChan.Motion.setTorqueEnabled(false);
   M5StackChan.setServoPowerEnabled(false);
 #endif
-  Serial.println("STOP latched; reset required. Power off if unsafe.");
+  M5StackChan.showRgbColor(25, 0, 0);
+  if (canvasOK) drawFace(millis());
+  Serial.println("STOP latched. Reset required. Power off if unsafe.");
 }
-void apply(Action a){
+
 #if DUET_ENABLE_MOTION
-  if(a.step==Step::Timeout){stopMotion();return;}
-  if(a.step==Step::Move&&armed&&!locked){Pose p=bounded(a.pose);M5StackChan.Motion.move(p.yaw,p.pitch,p.speed);}
-  if(a.step==Step::Finish){M5StackChan.Motion.setTorqueEnabled(false);armed=false;Serial.println("Nod done; disarmed");}
-#else
-  (void)a;
+bool withinStartingWindow() {
+  return inWindow(M5StackChan.Motion.getCurrentXAngle(),
+                  M5StackChan.Motion.getCurrentYAngle());
+}
+
+void applyNod(duet::Action action) {
+  if (action.step == Step::Timeout) {
+    stopMotion();
+  } else if (action.step == Step::Move && armed && !locked) {
+    const Pose p = bounded(action.pose);
+    M5StackChan.Motion.move(p.yaw, p.pitch, p.speed);
+  } else if (action.step == Step::Finish) {
+    M5StackChan.Motion.setTorqueEnabled(false);
+    armed = false;
+    Serial.println("Nod done. Disarmed.");
+  }
+}
 #endif
+
+void localHello(uint32_t now) {
+  brain.react(Mood::Hello, now);
+  radio::hello(now);
 }
-void runCommand(const char* s,uint32_t now){
-  if(!strcmp(s,"stop")){stopMotion();return;}
-  if(!strcmp(s,"status")){
-    Serial.printf("armed=%d locked=%d motion_build=%d radio_build=%d\n",armed,locked,DUET_ENABLE_MOTION,DUET_ENABLE_RADIO);
+
+void runCommand(const char* line, uint32_t now) {
+  if (!strcmp(line, "stop")) {
+    stopMotion();
+    return;
+  }
+  if (!strcmp(line, "status")) {
+    Serial.printf("DUET %u display=%s armed=%d locked=%d motion_build=%d radio_build=%d radio=%s channel=%d\n",
+                  ROBOT_ID, canvasOK ? "320x240" : "FAILED", armed, locked,
+                  DUET_ENABLE_MOTION, DUET_ENABLE_RADIO, radioLabel(), RADIO_CHANNEL);
+    const auto& zones = M5StackChan.TouchSensor.getIntensities();
+    Serial.printf("Top touch front/middle/back=%u/%u/%u\n",
+                  unsigned(zones[0]), unsigned(zones[1]), unsigned(zones[2]));
 #if DUET_ENABLE_MOTION
-    if(!locked)Serial.printf("BSP angle estimates x=%d y=%d (tenths of degree)\n",M5StackChan.Motion.getCurrentXAngle(),M5StackChan.Motion.getCurrentYAngle());
+    if (!locked) {
+      Serial.printf("BSP estimates in tenths of a degree: yaw=%d pitch=%d\n",
+                    M5StackChan.Motion.getCurrentXAngle(), M5StackChan.Motion.getCurrentYAngle());
+    }
 #endif
     return;
   }
-  if(locked)return;
-  if(!strcmp(s,"happy"))brain.react(Mood::Happy,now);
-  else if(!strcmp(s,"sleep"))brain.react(Mood::Sleepy,now);
-  else if(!strcmp(s,"hello")){brain.react(Mood::Hello,now);radio::hello(now);}
+  if (locked) return;
+
+  if (!strcmp(line, "happy")) {
+    brain.react(Mood::Happy, now);
+  } else if (!strcmp(line, "sleep")) {
+    brain.react(Mood::Sleepy, now);
+  } else if (!strcmp(line, "hello")) {
+    localHello(now);
 #if DUET_ENABLE_MOTION
-  else if(!strcmp(s,"arm")){
-    if(!nod.active() && inWindow(M5StackChan.Motion.getCurrentXAngle(),M5StackChan.Motion.getCurrentYAngle())){
-      armed=true;armedAt=now;Serial.println("Armed for 10 seconds. Type nod only with clear space.");
-    }else Serial.println("Not armed: busy or outside starting window. Do not force head.");
-  }else if(!strcmp(s,"nod")){
-    if(armed&&!nod.active()&&elapsed(now,armedAt)<10000&&inWindow(M5StackChan.Motion.getCurrentXAngle(),M5StackChan.Motion.getCurrentYAngle()))apply(nod.start(now));
-    else Serial.println("Nod refused; check status and arm locally.");
-  }
+  } else if (nod.active() && (!strcmp(line, "arm") || !strcmp(line, "nod"))) {
+    Serial.println("Nod already in progress. No request queued.");
+  } else if (!strcmp(line, "arm")) {
+    // A failed recheck must revoke any earlier permission to move.
+    armed = withinStartingWindow();
+    if (armed) {
+      armedAt = now;
+      Serial.println("Armed for 10 seconds. Type nod only with clear space.");
+    } else {
+      Serial.println("Not armed. Outside starting window. Do not force head.");
+    }
+  } else if (!strcmp(line, "nod")) {
+    if (armed && elapsed(now, armedAt) < 10000 && withinStartingWindow()) {
+      applyNod(nod.start(now));
+    } else {
+      armed = false;
+      Serial.println("Nod refused. Disarmed. Check status and arm locally.");
+    }
 #endif
-  else Serial.println("Commands: status happy sleep hello stop; motion build: arm nod");
+  } else {
+    Serial.println("Commands: status happy sleep hello stop");
+#if DUET_ENABLE_MOTION
+    Serial.println("Motion build: arm nod");
+#endif
+  }
 }
-void setup(){
+
+void setup() {
   Serial.begin(115200);
-  M5StackChan.begin(); // BSP itself powers servos briefly at init; see README.
+  M5StackChan.begin();  // The BSP powers the servo rail during initialization.
   M5StackChan.Motion.setTorqueEnabled(false);
 #if !DUET_ENABLE_MOTION
   M5StackChan.setServoPowerEnabled(false);
 #endif
-  auto& display=M5StackChan.Display();display.setRotation(1);
-  canvas.setColorDepth(16);canvasOK=canvas.createSprite(320,240)!=nullptr;
-  if(!canvasOK){display.fillScreen(TFT_BLACK);display.setCursor(0,0);display.print("Display buffer failed. Use serial; motion locked.");stopMotion();}
-  Serial.printf("Duet %u; radio %s. Type status.\n",ROBOT_ID,radio::begin()?"ready":"off/unavailable");
-  brain.react(Mood::Calm,millis());
+
+  auto& display = M5StackChan.Display();
+  // The CoreS3 ILI9342 panel is already landscape at rotation 0.
+  display.setRotation(0);
+  if (fitsScreen(display.width(), display.height())) {
+    M5Canvas& buffer = faceBuffer();
+    buffer.setColorDepth(16);
+    canvasOK = buffer.createSprite(screenWidth, screenHeight) != nullptr;
+  }
+  if (!canvasOK) {
+    stopMotion();
+    display.fillScreen(TFT_BLACK);
+    display.setCursor(0, 0);
+    display.print("Display error. STOPPED. See serial.");
+    Serial.printf("Display %dx%d. Need 320x240 and a 16-bit sprite. Check board and PSRAM.\n",
+                  (int)display.width(), (int)display.height());
+    return;
+  }
+
+  radioReady = radio::begin();
+  Serial.printf("DUET %u radio %s. Type status.\n", ROBOT_ID, radioLabel());
+  brain.react(Mood::Calm, millis());
 }
-void loop(){
-  M5StackChan.update();uint32_t now=millis();
-  int16_t x=0,y=0;bool down=M5StackChan.Display().getTouch(&x,&y);
-  if(down&&y>=205&&!locked)stopMotion(); // also catches a finger dragged into stop strip
-  else if(down&&!screenDown&&!locked){
-    if(x<160)brain.react(brain.mood==Mood::Sleepy?Mood::Calm:Mood::Sleepy,now);
-    else{brain.react(Mood::Hello,now);radio::hello(now);}
+
+void handleTouch(uint32_t now) {
+  int16_t x = 0, y = 0;
+  const bool down = M5StackChan.Display().getTouch(&x, &y);
+  switch (screen.read(down, x, y)) {
+    case ScreenEvent::Stop: stopMotion(); return;
+    case ScreenEvent::ToggleSleep:
+      brain.react(brain.mood == Mood::Sleepy ? Mood::Calm : Mood::Sleepy, now);
+      break;
+    case ScreenEvent::Hello: localHello(now); break;
+    case ScreenEvent::None: break;
   }
-  screenDown=down;
-  auto& ts=M5StackChan.TouchSensor;
-  if(!locked){
-    if(ts.wasSwipedForward())brain.react(Mood::Curious,now);
-    else if(ts.wasSwipedBackward())brain.react(Mood::Sleepy,now);
-    else if(ts.wasClicked())brain.react(Mood::Happy,now);
+
+  auto& ts = M5StackChan.TouchSensor;
+  switch (top.read(ts.wasSwipedForward(), ts.wasSwipedBackward(), ts.wasClicked(), ts.wasReleased())) {
+    case TopEvent::Forward:
+      brain.react(Mood::Curious, now);
+      Serial.println("Top front to back -> Curious");
+      break;
+    case TopEvent::Backward:
+      brain.react(Mood::Sleepy, now);
+      Serial.println("Top back to front -> Sleepy");
+      break;
+    case TopEvent::Tap:
+      brain.react(Mood::Happy, now);
+      Serial.println("Top tap -> Happy");
+      break;
+    case TopEvent::None: break;
   }
-  bool received=radio::poll(now);
-  if(received&&!locked){brain.react(Mood::Hello,now);Serial.println("HELLO received");} // never calls motion or replies
-  for(int i=0;i<64&&Serial.available();++i){
-    char c=Serial.read();
-    if(c=='\r'||c=='\n'){if(!overflowed&&cmdLen){command[cmdLen]=0;runCommand(command,now);}cmdLen=0;overflowed=false;}
-    else if(cmdLen<sizeof(command)-1&&!overflowed)command[cmdLen++]=c;
-    else overflowed=true;
-  }
+}
+
+void loop() {
+  M5StackChan.update();
+  const uint32_t now = millis();
 #if DUET_ENABLE_MOTION
-  if(armed&&!nod.active()&&elapsed(now,armedAt)>=10000)armed=false;
-  if(nod.active()&&!locked)apply(nod.tick(now,M5StackChan.Motion.isMoving()));
+  if (armed && !nod.active() && elapsed(now, armedAt) >= 10000) armed = false;
 #endif
-  brain.tick(now);
-  if(canvasOK&&elapsed(now,lastFrame)>=50){lastFrame=now;drawFace(now);}
+  if (!locked) handleTouch(now);
+
+  // Always drain the queue. A received greeting has no reply or movement path.
+  if (radio::poll(now) && !locked) {
+    brain.react(Mood::Hello, now);
+    Serial.println("HELLO received");
+  }
+  for (int i = 0; i < 64 && Serial.available(); ++i) {
+    const char* line = command.read(Serial.read());
+    if (line) runCommand(line, now);
+  }
+
+#if DUET_ENABLE_MOTION
+  if (nod.active() && !locked) applyNod(nod.tick(now, M5StackChan.Motion.isMoving()));
+#endif
+  if (!locked && canvasOK) {
+    brain.tick(now);
+    if (elapsed(now, lastFrame) >= 50) {
+      lastFrame = now;
+      drawFace(now);
+    }
+  }
   delay(5);
 }
