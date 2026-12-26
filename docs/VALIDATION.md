@@ -37,8 +37,18 @@ The stock **M5StackChan → RGB_LED** example compiled with the same toolchain. 
 
 These tests exercise shared logic. They cannot certify motor calibration, timing on a live board or a physical stop. Use [the supervised checklist](SAFETY.md) and record results in the ignored local copy of [the workshop log](DEVICE_LOG.md).
 
+## Robot 1 on Windows
+
+December 26, 2026 · Windows 11 · same board package and library versions
+
+- **Backup** — The first full read stalled at the same 4 KiB blocks every time. With those blocks read in halves, both full copies matched and the offline check passed.
+- **Uploads** — Every upload to robot 1 passed esptool's hash check. The face, touch and mint-green Happy lights worked.
+- **Voice** — The greeting was very quiet at volume 48 and worked at 204.
+- **Mirror** — The camera picture appeared on the screen. The sensor's own mirror setting made no visible difference, so the sketch reverses each row. The picture was then confirmed as mirrored.
+- **Still to check** — STOP during speech or the mirror, starting on battery, factory restore, motion, radio and robot 2.
+
 ## Optional audio design
 
 The [audio recipes](StackChan-Duet-Audio-Engine.md#5-ffmpeg-implementation) were rerun on a synthetic 2.5-second signal with FFmpeg 9.0.2. Both outputs contained 60,000 mono 24 kHz signed 16-bit PCM samples. FFprobe and a separate wave-file check agreed. The baseline and virtual-bass sample data differed. These are file-format checks only.
 
-The M5Unified volume, tone and `playWav` calls compiled in an isolated M5CoreS3 sketch using a small in-memory WAV. No audio played. Duet has no audio integration, and no microphone, speech service or paid API was used.
+The M5Unified volume, tone and `playWav` calls compiled in an isolated M5CoreS3 sketch using a small in-memory WAV. No audio played. At that point Duet had no audio integration. No microphone, speech service or paid API was used.

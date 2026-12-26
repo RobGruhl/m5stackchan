@@ -55,11 +55,12 @@ These are expected example lines with no finger on the sensor. `channel=6` is a 
 | Try this | Watch for |
 |---|---|
 | Wait for a few seconds | Calm face, blinking eyes, a gentle bob and teal lights |
-| Tap and release the top | Happy face, warm cheeks and amber lights |
+| Tap and release the top | Happy face, warm cheeks and mint-green lights. Robot 1 also says its greeting. |
 | Stroke the top from the screen side through the middle to the rear | Curious eyes look left and right, with purple lights |
 | Stroke from rear to screen | Sleepy face with blue lights |
 | Tap the left half of the display above STOP | Toggle sleep and wake |
 | Tap the right half above STOP | Local Hello face and green lights, even with radio off |
+| Tap **MIRROR** in the top right corner | Live, mirrored camera picture. Tap **CAMERA OFF** or STOP to end it. Frames are never saved or sent. |
 | Send `happy`, `sleep` or `hello` | Same expressions as the controls |
 | Touch the red strip or slide a finger down into it | STOPPED, red lights and no further reactions. `status` should report `locked=1`. |
 | With the head clear, briefly click RST and send `stop` | The same stop should latch again. Reset to resume only when safe. |
@@ -70,7 +71,9 @@ Sleepy lasts ten seconds. Other reactions return to Calm after 3.5 seconds. A to
 
 ## 5. Make it yours
 
-In [Behavior.h](../StackChanDuet/Behavior.h), find `palette()` and try changing only Happy's `{45, 19, 5}` to `{8, 40, 29}` for a mint-green smile. Save, reload the file in the IDE if Claude edited it elsewhere, Verify, then upload to the same robot. Tap the top and compare. No new upload is needed for a normal reboot.
+In [Behavior.h](../StackChanDuet/Behavior.h), find `palette()` and try changing only Happy's `{8, 40, 29}` to `{45, 19, 5}` for an amber smile. Save, reload the file in the IDE if Claude edited it elsewhere, Verify, then upload to the same robot. Tap the top and compare. No new upload is needed for a normal reboot.
+
+To change what robot 1 says, run `py -3 tools/make_voice.py "Hello, my name is ..."` on Windows. Listen to the preview it names, then Verify and upload. It uses a free voice built into Windows and works offline. Lower `voiceVolume` in the sketch if the speaker rattles.
 
 To prepare robot **2**, first check its own backup, recovery plan and baseline. Change only `ROBOT_ID` to `2` in [Config.h](../StackChanDuet/Config.h), keeping both flags at zero. Verify and repeat the first run with robot 2 as the only connected unit. Confirm **DUET 2**. The ID is compiled into each robot. Editing the file on a computer leaves the already programmed robot alone.
 

@@ -37,7 +37,7 @@ Already cloned it? In the existing folder, run `git status`. If your working tre
 
 ## First question for Claude Code
 
-> Read CLAUDE.md. Show me how a tap becomes a smile. Then show me the one line I could change to give Happy mint-green lights. Leave the files and the robots alone for now.
+> Read CLAUDE.md. Show me how a tap becomes a smile. Then show me the one line I could change to give Happy amber lights. Leave the files and the robots alone for now.
 
 ## Project map
 
@@ -45,9 +45,10 @@ Already cloned it? In the existing folder, run `git status`. If your working tre
 |---|---|
 | [StackChanDuet.ino](StackChanDuet/StackChanDuet.ino) | Startup, the face renderer, sensor events and serial commands |
 | [Behavior.h](StackChanDuet/Behavior.h) · [Inputs.h](StackChanDuet/Inputs.h) | Colors, blink timing, moods, taps, swipes and STOP |
+| [Mirror.h](StackChanDuet/Mirror.h) · [make_voice.py](tools/make_voice.py) | Live camera view on the robot's own screen, and robot 1's spoken greeting |
 | [Config.h](StackChanDuet/Config.h) · [Radio.h](StackChanDuet/Radio.h) | Per-robot ID and optional ESP-NOW greeting |
 | [Builds](docs/BUILD.md) · [Tests and results](docs/VALIDATION.md) | Exact software versions, desktop tests and six ESP32-S3 compile checks |
 | [Workshop log](docs/DEVICE_LOG.md) · [Sources](docs/SOURCES.md) | Private notes template, manufacturer references and hands-on write-ups |
-| [Original discussion](StackChan-Duet-Original-Project.md) · [Audio design](docs/StackChan-Duet-Audio-Engine.md) | Project history and ideas for future voices. The current sketch is silent. |
+| [Original discussion](StackChan-Duet-Original-Project.md) · [Audio design](docs/StackChan-Duet-Audio-Engine.md) | Project history and ideas for future voices |
 
 **Checked on macOS** · Desktop tests and all six firmware builds passed. Backup logic was tested with simulated data. Windows, physical backups, uploads, recovery and robot behavior still need hands-on checks.

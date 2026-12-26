@@ -4,7 +4,9 @@
 #include "Config.h"
 #include "Behavior.h"
 #include "Inputs.h"
+#include "Mirror.h"
 #include "Radio.h"
+#include "Voice.h"
 
 using namespace duet;
 
@@ -36,6 +38,21 @@ M5Canvas& faceBuffer() {
   // Bind the sprite to the initialized display, after M5StackChan.begin().
   static M5Canvas buffer(&M5StackChan.Display());
   return buffer;
+}
+
+void drawControls(M5Canvas& canvas) {
+  // Shared by the face and the mirror, so STOP and the camera button never move.
+  const auto red = canvas.color565(156, 35, 48);
+  const auto dark = canvas.color565(30, 48, 66);
+  canvas.fillRect(0, stopTop, screenWidth, screenHeight - stopTop, red);
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE, red);
+  canvas.drawCenterString("STOP", screenWidth / 2, stopTop + 10);
+  const auto button = mirror::running ? red : dark;
+  canvas.fillRoundRect(mirrorLeft + 2, 2, screenWidth - mirrorLeft - 4, mirrorBottom - 10, 6, button);
+  canvas.setTextSize(1);
+  canvas.setTextColor(TFT_WHITE, button);
+  canvas.drawCenterString(mirror::running ? "CAMERA OFF" : "MIRROR", (mirrorLeft + screenWidth) / 2, 13);
 }
 
 void drawFace(uint32_t now) {
@@ -96,12 +113,19 @@ void drawFace(uint32_t now) {
   canvas.setTextSize(1);
   canvas.drawCenterString(f.mood == Mood::Sleepy ? "WAKE" : "SLEEP", 80, 187);
   canvas.drawCenterString("HELLO", 240, 187);
-  canvas.fillRect(0, stopTop, screenWidth, screenHeight - stopTop, red);
-  canvas.setTextSize(2);
-  canvas.setTextColor(TFT_WHITE, red);
-  canvas.drawCenterString("STOP", screenWidth / 2, stopTop + 10);
+  drawControls(canvas);
   canvas.pushSprite(0, 0);
   M5StackChan.showRgbColor(f.light.r, f.light.g, f.light.b);
+}
+
+// 0 is silent and 255 is full volume. 204 is 80%. Lower it if the speaker rattles.
+constexpr uint8_t voiceVolume = 204;
+
+void speakGreeting() {
+  // The recorded name belongs to robot 1. Playback continues in the background.
+  if (ROBOT_ID != 1 || locked || M5.Speaker.isPlaying()) return;
+  M5.Speaker.setVolume(voiceVolume);
+  if (!M5.Speaker.playWav(greetingWav, sizeof(greetingWav))) Serial.println("Voice unavailable.");
 }
 
 void stopMotion() {
@@ -110,6 +134,7 @@ void stopMotion() {
   nod.cancel();
   armed = false;
   locked = true;
+  M5.Speaker.stop();
 #if DUET_ENABLE_MOTION
   M5StackChan.Motion.stop();
   M5StackChan.Motion.setTorqueEnabled(false);
@@ -117,6 +142,7 @@ void stopMotion() {
 #endif
   M5StackChan.showRgbColor(25, 0, 0);
   if (canvasOK) drawFace(millis());
+  mirror::stop();
   Serial.println("STOP latched. Reset required. Power off if unsafe.");
 }
 
@@ -140,6 +166,26 @@ void applyNod(duet::Action action) {
 }
 #endif
 
+void toggleMirror(uint32_t now) {
+  if (mirror::running) {
+    mirror::stop();
+    Serial.println("Mirror off");
+  } else {
+    Serial.println(mirror::start(now) ? "Mirror on" : "Camera unavailable.");
+  }
+}
+
+void drawMirror(uint32_t now) {
+  M5Canvas& canvas = faceBuffer();
+  if (mirror::draw(canvas, now)) {
+    drawControls(canvas);
+    canvas.pushSprite(0, 0);
+  } else if (mirror::stalled(now)) {
+    mirror::stop();
+    Serial.println("No picture from the camera. Mirror off.");
+  }
+}
+
 void localHello(uint32_t now) {
   brain.react(Mood::Hello, now);
   radio::hello(now);
@@ -154,6 +200,7 @@ void runCommand(const char* line, uint32_t now) {
     Serial.printf("DUET %u display=%s armed=%d locked=%d motion_build=%d radio_build=%d radio=%s channel=%d\n",
                   ROBOT_ID, canvasOK ? "320x240" : "FAILED", armed, locked,
                   DUET_ENABLE_MOTION, DUET_ENABLE_RADIO, radioLabel(), RADIO_CHANNEL);
+    Serial.printf("mirror=%d\n", mirror::running);
     const auto& zones = M5StackChan.TouchSensor.getIntensities();
     Serial.printf("Top touch front/middle/back=%u/%u/%u\n",
                   unsigned(zones[0]), unsigned(zones[1]), unsigned(zones[2]));
@@ -237,10 +284,14 @@ void handleTouch(uint32_t now) {
   const bool down = M5StackChan.Display().getTouch(&x, &y);
   switch (screen.read(down, x, y)) {
     case ScreenEvent::Stop: stopMotion(); return;
+    case ScreenEvent::Mirror: toggleMirror(millis()); break;
     case ScreenEvent::ToggleSleep:
+      if (mirror::running) break;  // The face buttons are hidden by the picture.
       brain.react(brain.mood == Mood::Sleepy ? Mood::Calm : Mood::Sleepy, now);
       break;
-    case ScreenEvent::Hello: localHello(now); break;
+    case ScreenEvent::Hello:
+      if (!mirror::running) localHello(now);
+      break;
     case ScreenEvent::None: break;
   }
 
@@ -256,6 +307,7 @@ void handleTouch(uint32_t now) {
       break;
     case TopEvent::Tap:
       brain.react(Mood::Happy, now);
+      speakGreeting();
       Serial.println("Top tap -> Happy");
       break;
     case TopEvent::None: break;
@@ -287,7 +339,8 @@ void loop() {
     brain.tick(now);
     if (elapsed(now, lastFrame) >= 50) {
       lastFrame = now;
-      drawFace(now);
+      if (mirror::running) drawMirror(millis());
+      else drawFace(now);
     }
   }
   delay(5);

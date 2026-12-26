@@ -1,6 +1,6 @@
 # StackChan Duet — Voice, Sound & Character Performance Engine
 
-> **Future experiment** · The current [Duet firmware](../README.md) is silent. Complete the [factory backup](BACKUP.md) and [first run](FIRST-RUN.md) first. The command examples here use Bash or a Mac shell. They are optional and do not belong in the Windows setup steps.
+> **Future experiment** · The current [Duet firmware](../README.md) only plays one short greeting on robot 1. Complete the [factory backup](BACKUP.md) and [first run](FIRST-RUN.md) first. The command examples here use Bash or a Mac shell. They are optional and do not belong in the Windows setup steps.
 
 *An extension design for the father-and-son M5Stack StackChan robotics project · December 25, 2026*
 

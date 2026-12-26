@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 constexpr int TFT_WHITE = 65535;
@@ -69,6 +70,14 @@ struct M5Canvas {
   void setCursor(int, int) {}
   void printf(const char*, ...) {}
   void pushSprite(int, int) {}
+  void pushImage(int, int, int w, int h, const uint16_t* pixels) {
+    assert(w == 320 && h == 240);
+    // Left and right swap. Rows stay in order.
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) assert(pixels[y * w + x] == uint16_t(y * w + (w - 1 - x)));
+    }
+    panel->labels = "PICTURE";
+  }
   void drawCircle(int, int, int, int) {}
   void fillCircle(int, int, int, int) {}
   void fillRoundRect(int, int, int, int, int, int) {}
@@ -82,6 +91,23 @@ struct FakeSensor {
   bool wasClicked() { return clicked; }
   bool wasReleased() { return release; }
 };
+
+struct FakeSpeaker {
+  int plays = 0, volume = -1;
+  bool playing = false;
+  bool isPlaying() { return playing; }
+  void setVolume(uint8_t v) { volume = v; }
+  bool playWav(const uint8_t* data, size_t size) {
+    // Volume must be set first, and the clip must be a complete WAV.
+    assert(volume >= 0 && volume <= 204 && size > 44 && std::memcmp(data, "RIFF", 4) == 0);
+    playing = true;
+    ++plays;
+    return true;
+  }
+  void stop() { playing = false; }
+};
+struct FakeBus { int getPort() { return 1; } };
+struct FakeM5 { FakeSpeaker Speaker; FakeBus In_I2C; } M5;
 
 struct FakeMotion {
   int yaw = 0, pitch = 450, moves = 0;

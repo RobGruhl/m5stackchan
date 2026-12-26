@@ -8,6 +8,61 @@ void advance(uint32_t delta, const char* input = "") {
   assert(Serial.input.empty());
 }
 
+void tapScreen(int x, int y) {
+  auto& panel = M5StackChan.panel;
+  panel.x = int16_t(x);
+  panel.y = int16_t(y);
+  panel.down = true;
+  advance(50);
+  panel.down = false;
+  advance(50);
+}
+
+void mirrorTest() {
+  auto& panel = M5StackChan.panel;
+  assert(!camera.on && camera.starts == 0);  // Off until a local tap.
+  advance(50, "hello\nhappy\n");
+  assert(camera.starts == 0);
+
+  camera.works = false;
+  tapScreen(300, 10);
+  assert(camera.starts == 1 && !mirror::running && !camera.on);
+  camera.works = true;
+
+  tapScreen(300, 10);
+  assert(mirror::running && camera.on);
+  camera.frameReady = true;
+  advance(50);
+  assert(panel.labels == "PICTURESTOPCAMERA OFF" && camera.held == 0);
+  const Mood before = brain.mood;
+  tapScreen(200, 150);
+  tapScreen(20, 150);
+  assert(brain.mood == before && mirror::running);
+  tapScreen(300, 10);
+  assert(!mirror::running && !camera.on);
+  assert(panel.labels.find("MIRROR") != std::string::npos);
+
+  // A camera that stops sending frames turns itself off.
+  tapScreen(300, 10);
+  camera.frameReady = false;
+  advance(2000);
+  assert(camera.on);
+  advance(1100);
+  assert(!camera.on && !mirror::running);
+
+  tapScreen(300, 10);
+  camera.frameReady = true;
+  assert(camera.on);
+  panel.y = 220;
+  panel.down = true;
+  advance(50);
+  panel.down = false;
+  assert(locked && !camera.on && !mirror::running);
+  const int starts = camera.starts;
+  tapScreen(300, 10);
+  assert(camera.starts == starts);
+}
+
 void motionTest() {
   auto& m = M5StackChan.Motion;
   advance(1, "nod\n");
@@ -82,6 +137,12 @@ int main(int argc, char** argv) {
     sensor.release = sensor.clicked = true;
     advance(50);
     assert(brain.mood == Mood::Curious);
+    assert(M5.Speaker.plays == 0);
+    // A plain tap speaks once. Another tap cannot overlap the clip.
+    advance(50);
+    assert(brain.mood == Mood::Happy && M5.Speaker.plays == 1);
+    advance(50);
+    assert(M5.Speaker.plays == 1);
     sensor.release = sensor.clicked = false;
     panel.down = true;
     panel.x = 170;
@@ -90,7 +151,13 @@ int main(int argc, char** argv) {
     assert(brain.mood == Mood::Hello);
     panel.y = 205;
     advance(50, "arm\nnod\nhello\nstatus\n");
-    assert(locked && m.moves == 0);
+    assert(locked && m.moves == 0 && !M5.Speaker.playing);
+    sensor.release = sensor.clicked = true;
+    advance(50);
+    sensor.release = sensor.clicked = false;
+    assert(M5.Speaker.plays == 1);
+  } else if (test == "mirror") {
+    mirrorTest();
   } else if (test == "motion") {
     assert(DUET_ENABLE_MOTION);
     motionTest();
