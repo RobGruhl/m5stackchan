@@ -14,11 +14,18 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 16 * 1024 * 1024
+BLOCK = 0x1000  # esptool sends flash in 4 KiB blocks
 BUNDLED = "5.3.0"
 
 
 class BackupError(Exception):
     pass
+
+
+class TransferStalled(BackupError):
+    def __init__(self, received):
+        super().__init__("The USB transfer stalled repeatedly. Check the data cable and port.")
+        self.received = received
 
 
 def find_tool(explicit):
@@ -52,6 +59,9 @@ def run_tool(tool, *args):
     if result.returncode:
         if "secure download mode" in result.stdout.lower():
             raise BackupError("Secure download mode. Leave this unit unchanged and contact M5Stack.")
+        if operation == "read-flash" and "Packet content transfer stopped" in result.stdout:
+            progress = re.findall(r"(\d+)/\d+ bytes", result.stdout)
+            raise TransferStalled(int(progress[-1]) if progress else 0)
         raise BackupError(
             f"esptool {operation} failed. Check the data cable, port, download mode and port users."
         )
@@ -84,6 +94,38 @@ def read_image(path):
     if data[:1] != b"\xe9" or data[0x8000:0x8002] != b"\xaa\x50":
         raise BackupError("Unexpected boot or partition header. Confirm the firmware with M5Stack.")
     return data
+
+
+def read_flash(read, path, pieces):
+    """Read pieces in order into path. Return the pieces that worked.
+
+    Some 4 KiB blocks stall every time over the ESP32-S3's USB port on Windows,
+    yet the same bytes arrive intact as two halves. A stalled half is an error.
+    """
+    pending, done = list(pieces), []
+    with path.open("xb") as out:
+        while pending:
+            start, size = pending.pop(0)
+            part = path.with_name(f"{path.stem}-{start:06x}.bin")
+            try:
+                read("--baud", "115200", "read-flash", hex(start), hex(size), str(part))
+            except TransferStalled as stall:
+                good = stall.received // BLOCK * BLOCK
+                if size <= BLOCK // 2 or good >= size:
+                    raise
+                print(f"Transfer stalled at {start + good:#08x}. Reading that block in halves.", flush=True)
+                split = [(start, good), (start + good, BLOCK // 2),
+                         (start + good + BLOCK // 2, BLOCK // 2),
+                         (start + good + BLOCK, size - good - BLOCK)]
+                pending[:0] = [piece for piece in split if piece[1] > 0]
+                continue
+            data = part.read_bytes()
+            part.unlink()
+            if len(data) != size:
+                raise BackupError("A flash read returned the wrong length.")
+            out.write(data)
+            done.append((start, size))
+    return done
 
 
 def read_manifest(folder):
@@ -132,10 +174,11 @@ def backup(root, robot, port, tool, version):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".reading-", dir=root) as tmp:
         first = Path(tmp) / "first.bin"
+        pieces = [(0, SIZE)]
         for index, path in enumerate((first, Path(tmp) / "second.bin"), 1):
             print(f"Reading all flash, pass {index}/2. This can take several minutes.", flush=True)
             # Keep the standard serial rate so drivers need no mid-session change.
-            same_chip("--baud", "115200", "read-flash", "--no-progress", "0", "ALL", str(path))
+            pieces = read_flash(same_chip, path, pieces)
             data = read_image(path)
             if index == 2 and data != read_image(first):
                 raise BackupError("The two flash reads differ. Do not upload.")

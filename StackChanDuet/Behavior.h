@@ -26,7 +26,7 @@ inline const char* label(Mood mood) {
 // Keep each component in the 0..45 range checked by the desktop tests.
 inline RGB palette(Mood mood) {
   switch (mood) {
-    case Mood::Happy: return {45, 19, 5};
+    case Mood::Happy: return {8, 40, 29};
     case Mood::Curious: return {27, 8, 45};
     case Mood::Sleepy: return {4, 8, 20};
     case Mood::Hello: return {8, 45, 19};

@@ -17,6 +17,15 @@ void screenTest() {
   assert(screen.read(true, 160, 205) == ScreenEvent::Stop);
   screen.read(false, 0, 0);
   assert(screen.read(true, 160, 0) == ScreenEvent::Hello);
+  // The camera button needs a fresh touch inside its corner.
+  assert(screen.read(true, 319, 0) == ScreenEvent::None);
+  for (int y = 0; y < stopTop; ++y) {
+    for (int x = 160; x < 320; ++x) {
+      screen.read(false, 0, 0);
+      const bool corner = x >= 236 && y < 40;
+      assert(screen.read(true, x, y) == (corner ? ScreenEvent::Mirror : ScreenEvent::Hello));
+    }
+  }
   assert(screen.read(true, 319, 204) == ScreenEvent::None);
   screen.read(false, 0, 0);
   assert(screen.read(true, -1, 0) == ScreenEvent::None);

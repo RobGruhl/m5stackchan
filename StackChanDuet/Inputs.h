@@ -8,12 +8,15 @@ namespace duet {
 constexpr int screenWidth = 320;
 constexpr int screenHeight = 240;
 constexpr int stopTop = 205;
+// The camera button is the top right corner.
+constexpr int mirrorLeft = 236;
+constexpr int mirrorBottom = 40;
 
 inline bool fitsScreen(int width, int height) {
   return width == screenWidth && height == screenHeight;
 }
 
-enum class ScreenEvent { None, ToggleSleep, Hello, Stop };
+enum class ScreenEvent { None, ToggleSleep, Hello, Mirror, Stop };
 
 struct ScreenInput {
   bool wasDown = false;
@@ -25,6 +28,7 @@ struct ScreenInput {
     // A drag into STOP must work even if the finger started somewhere else.
     if (y >= stopTop) return ScreenEvent::Stop;
     if (!firstTouch || x < 0 || x >= screenWidth || y < 0) return ScreenEvent::None;
+    if (x >= mirrorLeft && y < mirrorBottom) return ScreenEvent::Mirror;
     return x < screenWidth / 2 ? ScreenEvent::ToggleSleep : ScreenEvent::Hello;
   }
 };

@@ -80,6 +80,7 @@ Record the PASS and date in your [private log](DEVICE_LOG.md). Keep robot 2 on s
 ## If anything fails
 
 - **No port or connection failed** — Confirm the cable supports data, close all serial tools, check the new port after holding RST and retry from step 2. If both robots are connected, disconnect one first.
+- **Transfer stalled** — On Windows, some 4 KiB blocks can stall every time over USB. The helper reads those blocks in halves and continues. Both full copies must still match. If it stops anyway, repeat the RST sequence before retrying.
 - **Folder already exists** — Use `--check`. If that fails, preserve the existing files and investigate. Never overwrite the only copy.
 - **Protection, unexpected flash size, missing identification, wrong headers, changed chip or unequal reads** — Stop before uploading. Check the exact model and cable. For a protected device or repeated failure, contact M5Stack. Leave security settings and firmware untouched.
 - **Interrupted read** — Wait for the tool to exit. A partial or temporary file is unusable as a verified backup. Keep it private. Retry only with the correct unit and port.
