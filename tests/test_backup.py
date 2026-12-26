@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,6 +26,8 @@ class BackupTests(unittest.TestCase):
         self.capacity = "Detected flash size: 16MB\n"
         self.calls = []
         self.error = None
+        self.stalls = set()
+        self.run_tool = factory.run_tool
         self.console = io.StringIO()
         for mock in (patch.object(factory, "run_tool", self.simulate),
                      contextlib.redirect_stdout(self.console)):
@@ -44,20 +47,31 @@ class BackupTests(unittest.TestCase):
             return identity + self.security
         if command == ("--no-stub", "flash-id"):
             return identity + self.capacity
-        self.assertEqual(command[:-1], ("--baud", "115200", "read-flash", "--no-progress", "0", "ALL"))
-        path = Path(command[-1])
+        self.assertEqual(command[:3], ("--baud", "115200", "read-flash"))
+        self.assertEqual(len(command), 6)
+        start, size, path = int(command[3], 16), int(command[4], 16), Path(command[5])
+        self.assertTrue(0 <= start < start + size <= factory.SIZE)
+        second = path.name.startswith("second")
         if self.error == "disconnect":
             raise factory.BackupError("Connection failed.")
-        with path.open("xb") as out:
-            out.write(b"\xe9")
-            out.seek(0x8000)
-            out.write(b"\xaa\x50" if self.error != "header" else b"\xff\xff")
-            if self.error != "truncated":
-                out.seek(factory.SIZE - 1)
-                out.write(bytes([int(self.error == "different" and path.name == "second.bin")]))
-        if self.error == "swapped" and path.name == "second.bin":
+        # Like the real port, stall whenever a full 4 KiB transfer block starts at a bad address.
+        for offset in range(0, size, 0x1000):
+            if start + offset in self.stalls and (size - offset >= 0x1000 or self.error == "stuck"):
+                raise factory.TransferStalled(offset)
+        image = self.image(second)[start:start + size]
+        path.write_bytes(image[:-1] if self.error == "truncated" else image)
+        if self.error == "swapped" and second:
             identity = identity.replace(":01\n", ":02\n")
         return identity
+
+    def image(self, second=False):
+        data = bytearray(factory.SIZE)
+        data[0] = 0xE9
+        data[0x8000:0x8002] = b"\xaa\x50" if self.error != "header" else b"\xff\xff"
+        for address in range(0x10000, factory.SIZE, 0x800):  # Label each half block
+            data[address:address + 4] = address.to_bytes(4, "big")
+        data[-1] = int(self.error == "different" and second)
+        return bytes(data)
 
     def save(self, robot=1, port="COM7"):
         self.port = port
@@ -119,6 +133,38 @@ class BackupTests(unittest.TestCase):
                 with self.assertRaises(factory.BackupError):
                     self.save()
                 self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_stalled_blocks_are_read_in_halves(self):
+        self.stalls = {0, 0x143000, 0x144000, 0x22E000, factory.SIZE - 0x1000}
+        self.save()
+        self.assertEqual((self.folder / "factory.bin").read_bytes(), self.image())
+        factory.check_backup(self.folder, 1)
+        self.assertEqual([p.name for p in self.root.iterdir()], ["robot-1"])
+        self.assertEqual(self.console.getvalue().count("Transfer stalled"), 5)
+
+    def test_stalled_halves_or_differing_split_reads_fail(self):
+        self.stalls = {0x143000}
+        for error in ("stuck", "different", "swapped", "truncated"):
+            with self.subTest(error=error):
+                self.error = error
+                with self.assertRaises(factory.BackupError):
+                    self.save()
+                self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_only_a_stalled_flash_read_is_retried(self):
+        progress = "Reading from 0x00143000 [=> ] 7.9% 1323008/16777216 bytes...\n"
+        for operation, text, received in (
+            ("read-flash", progress + "Packet content transfer stopped", 1323008),
+            ("read-flash", "Packet content transfer stopped", 0),
+            ("read-flash", progress + "Could not open COM7", None),
+            ("flash-id", "Packet content transfer stopped", None),
+        ):
+            result = subprocess.CompletedProcess([], 2, stdout=text)
+            with self.subTest(operation=operation, text=text), \
+                    patch.object(factory.subprocess, "run", return_value=result), \
+                    self.assertRaises(factory.BackupError) as caught:
+                self.run_tool(Path("fake"), operation)
+            self.assertEqual(getattr(caught.exception, "received", None), received)
 
     def test_only_local_usb_ports(self):
         for port in ("COM0", "COM7 --extra", "socket://host:9898", "/dev/cu.Bluetooth-Incoming-Port"):
