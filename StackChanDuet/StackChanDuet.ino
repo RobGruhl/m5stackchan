@@ -7,6 +7,7 @@
 #include "Mirror.h"
 #include "Radio.h"
 #include "Voice.h"
+#include "Link.h"
 
 using namespace duet;
 
@@ -21,6 +22,13 @@ bool canvasOK = false;
 bool radioReady = false;
 uint32_t armedAt = 0;
 uint32_t lastFrame = 0;
+VoiceIn voiceIn;
+LookStep look = LookStep::Idle;
+bool brainSeen = false;
+bool mirrorWasOn = false;
+uint32_t brainAt = 0;
+uint32_t lookAt = 0;
+uint32_t aimFrom = 0;
 
 const char* motionLabel() {
   if (locked) return "STOPPED";
@@ -109,7 +117,7 @@ void drawFace(uint32_t now) {
   }
 
   canvas.setTextSize(2);
-  canvas.drawCenterString(label(f.mood), screenWidth / 2, 154);
+  canvas.drawCenterString(look == LookStep::Thinking ? "Thinking..." : label(f.mood), screenWidth / 2, 154);
   canvas.setTextSize(1);
   canvas.drawCenterString(f.mood == Mood::Sleepy ? "WAKE" : "SLEEP", 80, 187);
   canvas.drawCenterString("HELLO", 240, 187);
@@ -135,6 +143,8 @@ void stopMotion() {
   armed = false;
   locked = true;
   M5.Speaker.stop();
+  look = LookStep::Idle;
+  voiceIn.cancel();
 #if DUET_ENABLE_MOTION
   M5StackChan.Motion.stop();
   M5StackChan.Motion.setTorqueEnabled(false);
@@ -186,6 +196,82 @@ void drawMirror(uint32_t now) {
   }
 }
 
+// The laptop says "brain" every two seconds while tools/claude_brain.py runs.
+bool brainReady(uint32_t now) { return brainSeen && elapsed(now, brainAt) < 6000; }
+
+// Only a local head tap starts this. Returns false if the usual greeting should play.
+bool beginLook(uint32_t now) {
+  if (look != LookStep::Idle) return true;
+  if (!brainReady(now)) return false;
+  if (M5.Speaker.isPlaying()) return true;
+  mirrorWasOn = mirror::running;
+  if (!mirror::start(now)) return false;
+  aimFrom = mirror::framesShown;
+  look = LookStep::Aiming;
+  return true;
+}
+
+void sendPicture(const uint8_t* jpeg, size_t size) {
+  char text[80] = "=";
+  Serial.printf("@LOOK %u %08x\n", unsigned(size), unsigned(crc32(jpeg, size)));
+  for (size_t i = 0; i < size; i += 57) {
+    base64Line(jpeg + i, size - i < 57 ? size - i : 57, text + 1);
+    Serial.println(text);
+  }
+  Serial.println("@END");
+}
+
+void tickLook(uint32_t now) {
+  if (look == LookStep::Aiming) {
+    if (!mirror::running) {
+      look = LookStep::Idle;
+    } else if (mirror::framesShown - aimFrom >= 12) {
+      // The live view gave the camera time to adjust, and showed what it will send.
+      uint8_t* jpeg = nullptr;
+      size_t size = 0;
+      if (!mirror::snapshot(&jpeg, &size)) return;
+      if (!mirrorWasOn) mirror::stop();
+      sendPicture(jpeg, size);
+      free(jpeg);
+      look = LookStep::Thinking;
+      lookAt = now;
+      brain.react(Mood::Curious, now);
+    }
+  } else if (look == LookStep::Thinking) {
+    if (brain.mood != Mood::Curious) brain.react(Mood::Curious, now);
+    if (elapsed(now, lookAt) >= 60000) {
+      look = LookStep::Idle;
+      Serial.println("No answer from the laptop.");
+    }
+  }
+}
+
+void beginVoice(const char* line, uint32_t now) {
+  unsigned size = 0, crc = 0;
+  // Words are only accepted as the answer to a tap.
+  const bool ok = look == LookStep::Thinking && !M5.Speaker.isPlaying() &&
+                  sscanf(line, "say %u %x", &size, &crc) == 2 && voiceIn.begin(size, crc, now);
+  Serial.println(ok ? "@READY" : "@NO");
+}
+
+void readVoice(int byte, uint32_t now) {
+  switch (voiceIn.read(uint8_t(byte), now)) {
+    case VoiceEvent::None: break;
+    case VoiceEvent::Block: Serial.println("@MORE"); break;
+    case VoiceEvent::Bad:
+      look = LookStep::Idle;
+      Serial.println("@BAD");
+      break;
+    case VoiceEvent::Done:
+      look = LookStep::Idle;
+      brain.react(Mood::Happy, now);
+      M5.Speaker.setVolume(voiceVolume);
+      M5.Speaker.playRaw(reinterpret_cast<const int16_t*>(voiceIn.data), voiceIn.got / 2, voiceRate);
+      Serial.println("@PLAY");
+      break;
+  }
+}
+
 void localHello(uint32_t now) {
   brain.react(Mood::Hello, now);
   radio::hello(now);
@@ -210,6 +296,15 @@ void runCommand(const char* line, uint32_t now) {
                     M5StackChan.Motion.getCurrentXAngle(), M5StackChan.Motion.getCurrentYAngle());
     }
 #endif
+    return;
+  }
+  if (!strcmp(line, "brain")) {
+    brainSeen = true;
+    brainAt = now;
+    return;
+  }
+  if (!strncmp(line, "say ", 4)) {
+    beginVoice(line, now);
     return;
   }
   if (locked) return;
@@ -249,6 +344,7 @@ void runCommand(const char* line, uint32_t now) {
 }
 
 void setup() {
+  Serial.setRxBufferSize(2 * voiceBlock);
   Serial.begin(115200);
   M5StackChan.begin();  // The BSP powers the servo rail during initialization.
   M5StackChan.Motion.setTorqueEnabled(false);
@@ -274,6 +370,7 @@ void setup() {
     return;
   }
 
+  voiceIn.data = static_cast<uint8_t*>(ps_malloc(maxVoiceBytes));
   radioReady = radio::begin();
   Serial.printf("DUET %u radio %s. Type status.\n", ROBOT_ID, radioLabel());
   brain.react(Mood::Calm, millis());
@@ -307,7 +404,7 @@ void handleTouch(uint32_t now) {
       break;
     case TopEvent::Tap:
       brain.react(Mood::Happy, now);
-      speakGreeting();
+      if (!beginLook(now)) speakGreeting();
       Serial.println("Top tap -> Happy");
       break;
     case TopEvent::None: break;
@@ -327,7 +424,16 @@ void loop() {
     brain.react(Mood::Hello, now);
     Serial.println("HELLO received");
   }
-  for (int i = 0; i < 64 && Serial.available(); ++i) {
+  if (voiceIn.expired(now)) {
+    voiceIn.cancel();
+    look = LookStep::Idle;
+    Serial.println("@BAD");
+  }
+  for (size_t i = 0; i < (voiceIn.active() ? voiceBlock : 64) && Serial.available(); ++i) {
+    if (voiceIn.active()) {
+      readVoice(Serial.read(), now);
+      continue;
+    }
     const char* line = command.read(Serial.read());
     if (line) runCommand(line, now);
   }
@@ -337,6 +443,7 @@ void loop() {
 #endif
   if (!locked && canvasOK) {
     brain.tick(now);
+    tickLook(now);
     if (elapsed(now, lastFrame) >= 50) {
       lastFrame = now;
       if (mirror::running) drawMirror(millis());

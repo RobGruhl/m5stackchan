@@ -11,7 +11,7 @@ import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 RATE = 16000
-MAX_SECONDS = 6
+MAX_SECONDS = 12
 PEAK = 23000  # About -3 dB below full scale
 # The line arrives in environment variables, so it is never run as code.
 SPEAK = r"""
@@ -40,6 +40,21 @@ def master(samples):
     return array.array("h", (s * PEAK // top for s in clip))
 
 
+def speak(text, voice="Microsoft David Desktop", pitch="high"):
+    """Return leveled 16 kHz mono samples of a Windows voice saying text."""
+    if os.name != "nt":
+        raise SystemExit("This helper uses the voices built into Windows.")
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = Path(tmp) / "raw.wav"
+        env = {**os.environ, "DUET_TEXT": text, "DUET_VOICE": voice,
+               "DUET_PITCH": pitch, "DUET_WAV": str(raw)}
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command", SPEAK], env=env, check=True)
+        with wave.open(str(raw), "rb") as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (RATE, 1, 2):
+                raise SystemExit("Unexpected audio format.")
+            return master(array.array("h", w.readframes(w.getnframes())))
+
+
 def to_wav(samples):
     out = io.BytesIO()
     with wave.open(out, "wb") as w:
@@ -64,18 +79,7 @@ def main():
     parser.add_argument("--voice", default="Microsoft David Desktop")
     parser.add_argument("--pitch", default="high", choices=("low", "medium", "high", "x-high"))
     args = parser.parse_args()
-    if os.name != "nt":
-        raise SystemExit("This helper uses the voices built into Windows.")
-    with tempfile.TemporaryDirectory() as tmp:
-        raw = Path(tmp) / "raw.wav"
-        env = {**os.environ, "DUET_TEXT": args.text, "DUET_VOICE": args.voice,
-               "DUET_PITCH": args.pitch, "DUET_WAV": str(raw)}
-        subprocess.run(["powershell.exe", "-NoProfile", "-Command", SPEAK], env=env, check=True)
-        with wave.open(str(raw), "rb") as w:
-            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (RATE, 1, 2):
-                raise SystemExit("Unexpected audio format.")
-            samples = array.array("h", w.readframes(w.getnframes()))
-    data = to_wav(master(samples))
+    data = to_wav(speak(args.text, args.voice, args.pitch))
     preview = ROOT / "build" / "voice" / "greeting.wav"
     preview.parent.mkdir(parents=True, exist_ok=True)
     preview.write_bytes(data)

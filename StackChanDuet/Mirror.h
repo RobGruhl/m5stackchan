@@ -13,6 +13,7 @@ constexpr uint32_t frameTimeout = 3000;
 
 bool running = false;
 uint32_t lastFrameAt = 0;
+uint32_t framesShown = 0;
 
 inline void stop() {
   if (!running) return;
@@ -65,7 +66,18 @@ inline bool draw(M5Canvas& canvas, uint32_t now) {
     }
     canvas.pushImage(0, 0, screenWidth, screenHeight, pixels);
     lastFrameAt = now;
+    ++framesShown;
   }
+  esp_camera_fb_return(frame);
+  return ok;
+}
+
+// Make one unflipped JPEG, so writing reads normally. The caller must free() it.
+inline bool snapshot(uint8_t** jpeg, size_t* size) {
+  if (!running || !esp_camera_available_frames()) return false;
+  camera_fb_t* frame = esp_camera_fb_get();
+  if (!frame) return false;
+  const bool ok = frame2jpg(frame, 80, jpeg, size);
   esp_camera_fb_return(frame);
   return ok;
 }

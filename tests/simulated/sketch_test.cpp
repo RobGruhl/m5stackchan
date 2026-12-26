@@ -63,6 +63,87 @@ void mirrorTest() {
   assert(camera.starts == starts);
 }
 
+void tapHead() {
+  auto& sensor = M5StackChan.TouchSensor;
+  sensor.release = sensor.clicked = true;
+  advance(50);
+  sensor.release = sensor.clicked = false;
+}
+
+bool said(const char* text) { return Serial.output.find(text) != std::string::npos; }
+
+void takePicture() {
+  advance(50, "brain\n");
+  Serial.output.clear();
+  tapHead();
+  assert(look == LookStep::Aiming && camera.on);
+  for (int i = 0; i < 20 && look == LookStep::Aiming; ++i) advance(50);
+  assert(look == LookStep::Thinking && !camera.on && camera.held == 0);
+}
+
+void sendWords(const std::string& clip, uint32_t crc) {
+  char line[32];
+  std::snprintf(line, sizeof(line), "say %u %08x\n", unsigned(clip.size()), unsigned(crc));
+  Serial.output.clear();
+  advance(5, line);
+  if (!said("@READY")) return;
+  Serial.input = clip;
+  while (!Serial.input.empty()) loop();
+}
+
+void lookTest() {
+  auto& speaker = M5.Speaker;
+  camera.frameReady = true;
+  // Without the laptop, a tap still plays the greeting and never opens the camera.
+  tapHead();
+  assert(speaker.plays == 1 && camera.starts == 0);
+  speaker.playing = false;
+  advance(50, "brain\n");
+  advance(6000);
+  tapHead();
+  assert(speaker.plays == 2 && camera.starts == 0);
+  speaker.playing = false;
+
+  // The laptop alone cannot take a picture or make the robot talk.
+  std::string clip(3000, 'x');
+  const uint32_t crc = crc32(reinterpret_cast<const uint8_t*>(clip.data()), clip.size());
+  advance(50, "brain\n");
+  sendWords(clip, crc);
+  assert(said("@NO") && speaker.answers == 0 && camera.starts == 0);
+
+  takePicture();
+  assert(said("@LOOK 100 ") && said("\n=AAAA") && said("@END"));
+  assert(M5StackChan.panel.labels.find("Thinking") != std::string::npos);
+  tapHead();  // Ignored while thinking.
+  assert(camera.starts == 1 && look == LookStep::Thinking);
+  sendWords(clip, crc);
+  assert(said("@MORE") && said("@PLAY") && speaker.answers == 1 && speaker.samples == 1500);
+  assert(look == LookStep::Idle && brain.mood == Mood::Happy);
+  speaker.playing = false;
+
+  // Damaged, unfinished and missing answers all end quietly.
+  takePicture();
+  sendWords(clip, crc ^ 1);
+  assert(said("@BAD") && look == LookStep::Idle);
+  takePicture();
+  advance(5, "say 3000 00000000\n");
+  advance(2000);
+  assert(said("@BAD") && !voiceIn.active() && look == LookStep::Idle);
+  takePicture();
+  advance(60000);
+  assert(look == LookStep::Idle && speaker.answers == 1);
+
+  // STOP cancels the wait, and late words stay silent.
+  takePicture();
+  auto& panel = M5StackChan.panel;
+  panel.y = 220;
+  panel.down = true;
+  advance(50);
+  panel.down = false;
+  sendWords(clip, crc);
+  assert(locked && said("@NO") && speaker.answers == 1 && !camera.on);
+}
+
 void motionTest() {
   auto& m = M5StackChan.Motion;
   advance(1, "nod\n");
@@ -158,6 +239,8 @@ int main(int argc, char** argv) {
     assert(M5.Speaker.plays == 1);
   } else if (test == "mirror") {
     mirrorTest();
+  } else if (test == "look") {
+    lookTest();
   } else if (test == "motion") {
     assert(DUET_ENABLE_MOTION);
     motionTest();

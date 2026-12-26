@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -14,13 +15,16 @@ constexpr int TFT_BLACK = 0;
 uint32_t clockMs = 0;
 uint32_t millis() { return clockMs; }
 void delay(int) {}
+void* ps_malloc(size_t size) { return std::malloc(size); }
 
 struct FakeSerial {
   std::string input, output;
-  void begin(int speed) { assert(speed == 115200); }
+  size_t rx = 256;
+  void setRxBufferSize(size_t size) { rx = size; }
+  void begin(int speed) { assert(speed == 115200 && rx >= 2048); }
   int available() { return int(input.size()); }
   int read() {
-    char c = input.front();
+    const unsigned char c = input.front();
     input.erase(0, 1);
     return c;
   }
@@ -93,7 +97,8 @@ struct FakeSensor {
 };
 
 struct FakeSpeaker {
-  int plays = 0, volume = -1;
+  int plays = 0, volume = -1, answers = 0;
+  size_t samples = 0;
   bool playing = false;
   bool isPlaying() { return playing; }
   void setVolume(uint8_t v) { volume = v; }
@@ -102,6 +107,13 @@ struct FakeSpeaker {
     assert(volume >= 0 && volume <= 204 && size > 44 && std::memcmp(data, "RIFF", 4) == 0);
     playing = true;
     ++plays;
+    return true;
+  }
+  bool playRaw(const int16_t* data, size_t count, uint32_t rate) {
+    assert(data && !playing && rate == 16000 && volume >= 0 && volume <= 204);
+    samples = count;
+    playing = true;
+    ++answers;
     return true;
   }
   void stop() { playing = false; }

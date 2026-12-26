@@ -55,7 +55,7 @@ These are expected example lines with no finger on the sensor. `channel=6` is a 
 | Try this | Watch for |
 |---|---|
 | Wait for a few seconds | Calm face, blinking eyes, a gentle bob and teal lights |
-| Tap and release the top | Happy face, warm cheeks and mint-green lights. Robot 1 also says its greeting. |
+| Tap and release the top | Happy face, warm cheeks and mint-green lights. Robot 1 also says its greeting. With the [Claude helper](BRAIN.md) running, it describes what it sees instead. |
 | Stroke the top from the screen side through the middle to the rear | Curious eyes look left and right, with purple lights |
 | Stroke from rear to screen | Sleepy face with blue lights |
 | Tap the left half of the display above STOP | Toggle sleep and wake |
