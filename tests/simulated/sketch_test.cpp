@@ -112,7 +112,16 @@ void lookTest() {
   assert(said("@NO") && speaker.answers == 0 && camera.starts == 0);
 
   takePicture();
-  assert(said("@LOOK 100 ") && said("\n=AAAA") && said("@END"));
+  assert(said("@LOOK 1000 ") && !said("="));
+  Serial.output.clear();
+  advance(5, "get 0\n");
+  assert(said("=0 AAAA") && said("\n=969 ") && said("#"));
+  Serial.output.clear();
+  advance(5, "get 912\n");  // Any piece can be asked for again.
+  assert(said("=912 ") && said("=969 ") && !said("=1026 "));
+  Serial.output.clear();
+  advance(5, "get 1000\n");
+  assert(said("@NO"));
   assert(M5StackChan.panel.labels.find("Thinking") != std::string::npos);
   tapHead();  // Ignored while thinking.
   assert(camera.starts == 1 && look == LookStep::Thinking);
@@ -120,6 +129,15 @@ void lookTest() {
   assert(said("@MORE") && said("@PLAY") && speaker.answers == 1 && speaker.samples == 1500);
   assert(look == LookStep::Idle && brain.mood == Mood::Happy);
   speaker.playing = false;
+
+  Serial.output.clear();
+  advance(5, "get 0\n");  // The picture is gone once it is answered.
+  assert(said("@NO") && !picture);
+
+  // The laptop can give up at once.
+  takePicture();
+  advance(5, "skip\n");
+  assert(look == LookStep::Idle && !picture && brain.mood == Mood::Calm);
 
   // Damaged, unfinished and missing answers all end quietly.
   takePicture();
@@ -140,8 +158,73 @@ void lookTest() {
   panel.down = true;
   advance(50);
   panel.down = false;
+  assert(!picture);
   sendWords(clip, crc);
   assert(locked && said("@NO") && speaker.answers == 1 && !camera.on);
+}
+
+void holdTalk(int steps) {
+  auto& panel = M5StackChan.panel;
+  advance(50, "brain\n");
+  Serial.output.clear();
+  panel.x = 240;
+  panel.y = 150;
+  panel.down = true;
+  advance(5);
+  for (int i = 0; i < steps; ++i) {
+    M5.Mic.queued = 0;  // Both queued steps finish.
+    advance(100);
+  }
+  panel.down = false;
+  advance(100);
+  if (steps < 50) assert(look == LookStep::Listening);
+  advance(100);
+  assert(!M5.Mic.open && M5.Speaker.open);
+}
+
+void talkTest() {
+  auto& panel = M5StackChan.panel;
+  tapScreen(240, 150);  // Without the laptop this is still the Hello button.
+  assert(brain.mood == Mood::Hello && !M5.Mic.open && look == LookStep::Idle);
+
+  M5.Mic.works = false;
+  advance(50, "brain\n");
+  tapScreen(240, 150);
+  assert(look == LookStep::Idle && M5.Speaker.open && brain.mood == Mood::Hello);
+  M5.Mic.works = true;
+
+  holdTalk(0);  // Too short to be a question.
+  assert(look == LookStep::Idle && !said("@HEAR") && said("Hold the button"));
+
+  M5.Speaker.playing = true;  // Holding the button interrupts the robot.
+  holdTalk(5);
+  assert(look == LookStep::Thinking && said("@HEAR 32000 ") && !M5.Speaker.playing);
+  Serial.output.clear();
+  advance(5, "get 0\n");
+  assert(said("=0 BwAHAAcA") && said("=1767 ") && !said("=1824 "));
+  std::string clip(3000, 'x');
+  sendWords(clip, crc32(reinterpret_cast<const uint8_t*>(clip.data()), clip.size()));
+  assert(said("@PLAY") && look == LookStep::Idle && camera.starts == 0);
+  M5.Speaker.playing = false;
+
+  holdTalk(120);  // Stops by itself at 10 seconds.
+  assert(said("@HEAR 320000 ") && look == LookStep::Thinking);
+  advance(5, "skip\n");
+  assert(look == LookStep::Idle);
+
+  // Sliding down into STOP ends the recording.
+  advance(50, "brain\n");
+  panel.y = 150;
+  panel.down = true;
+  advance(5);
+  assert(M5.Mic.open);
+  panel.y = 220;
+  advance(5);
+  panel.down = false;
+  assert(locked && !M5.Mic.open && look == LookStep::Idle);
+  advance(50, "brain\n");
+  tapScreen(240, 150);
+  assert(!M5.Mic.open);
 }
 
 void motionTest() {
@@ -241,6 +324,8 @@ int main(int argc, char** argv) {
     mirrorTest();
   } else if (test == "look") {
     lookTest();
+  } else if (test == "talk") {
+    talkTest();
   } else if (test == "motion") {
     assert(DUET_ENABLE_MOTION);
     motionTest();

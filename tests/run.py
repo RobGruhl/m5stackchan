@@ -36,6 +36,6 @@ with tempfile.TemporaryDirectory(prefix="duet-") as tmp:
             [compiler, *flags, "-I", str(simulated), "-I", str(sketch),
              str(simulated / "sketch_test.cpp"), "-o", str(exe)], check=True,
         )
-        for case in ("portrait", "allocation", "touch", "mirror", "look", "motion" if motion else "serial"):
+        for case in ("portrait", "allocation", "touch", "mirror", "look", "talk", "motion" if motion else "serial"):
             subprocess.run([str(exe), case], check=True)
-    print("PASS: simulated startup, display failures, touch, voice, mirror, look, serial, motion gate and STOP latch")
+    print("PASS: simulated startup, display failures, touch, voice, mirror, look, talk, serial, motion gate and STOP latch")

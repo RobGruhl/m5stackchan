@@ -60,7 +60,7 @@ inline bool frame2jpg(camera_fb_t* frame, uint8_t, uint8_t** out, size_t* size) 
   // The snapshot must be taken before the mirror flips a frame.
   const uint16_t* pixels = reinterpret_cast<const uint16_t*>(frame->buf);
   assert(pixels[0] == 0 && pixels[1] == 1);
-  *size = 100;
+  *size = 1000;
   *out = static_cast<uint8_t*>(std::calloc(1, *size));
   return true;
 }

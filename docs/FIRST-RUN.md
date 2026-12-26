@@ -59,7 +59,7 @@ These are expected example lines with no finger on the sensor. `channel=6` is a 
 | Stroke the top from the screen side through the middle to the rear | Curious eyes look left and right, with purple lights |
 | Stroke from rear to screen | Sleepy face with blue lights |
 | Tap the left half of the display above STOP | Toggle sleep and wake |
-| Tap the right half above STOP | Local Hello face and green lights, even with radio off |
+| Tap the right half above STOP | Local Hello face and green lights, even with radio off. With the [Claude helper](BRAIN.md) running, hold it to talk instead. |
 | Tap **MIRROR** in the top right corner | Live, mirrored camera picture. Tap **CAMERA OFF** or STOP to end it. Frames are never saved or sent. |
 | Send `happy`, `sleep` or `hello` | Same expressions as the controls |
 | Touch the red strip or slide a finger down into it | STOPPED, red lights and no further reactions. `status` should report `locked=1`. |

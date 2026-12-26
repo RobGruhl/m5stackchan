@@ -32,6 +32,16 @@ inline void base64Line(const uint8_t* in, size_t size, char* out) {
   *out = '\0';
 }
 
+// The laptop asks for a picture or recording in pieces, and asks again for any that go missing.
+constexpr size_t pieceLine = 57;
+constexpr size_t pieceSize = 32 * pieceLine;
+
+// Record in 0.1 second steps while the talk button is held, for 10 seconds at most.
+constexpr size_t hearStep = voiceRate / 10;
+constexpr size_t maxHearSteps = 100;
+constexpr size_t minHearSteps = 4;
+static_assert(maxHearSteps * hearStep * 2 <= maxVoiceBytes, "The recording must fit the voice memory");
+
 enum class VoiceEvent { None, Block, Done, Bad };
 
 // Collect exactly one announced clip. Anything unexpected is dropped, never played.
@@ -67,7 +77,8 @@ struct VoiceIn {
   bool expired(uint32_t now) const { return active() && uint32_t(now - lastAt) >= 2000; }
 };
 
-// A tap takes one picture. Then the robot waits for the laptop's words.
-enum class LookStep { Idle, Aiming, Thinking };
+// A tap takes one picture, or a held button records one question.
+// Then the robot waits for the laptop's words.
+enum class LookStep { Idle, Aiming, Listening, Thinking };
 
 }  // namespace duet

@@ -46,7 +46,7 @@ Already cloned it? In the existing folder, run `git status`. If your working tre
 | [StackChanDuet.ino](StackChanDuet/StackChanDuet.ino) | Startup, the face renderer, sensor events and serial commands |
 | [Behavior.h](StackChanDuet/Behavior.h) · [Inputs.h](StackChanDuet/Inputs.h) | Colors, blink timing, moods, taps, swipes and STOP |
 | [Mirror.h](StackChanDuet/Mirror.h) · [make_voice.py](tools/make_voice.py) | Live camera view on the robot's own screen, and robot 1's spoken greeting |
-| [Claude as the brain](docs/BRAIN.md) | Tap the head, and Claude describes one snapshot aloud |
+| [Claude as the brain](docs/BRAIN.md) | Tap the head and Claude describes a snapshot. Hold a button to ask it something. |
 | [Config.h](StackChanDuet/Config.h) · [Radio.h](StackChanDuet/Radio.h) | Per-robot ID and optional ESP-NOW greeting |
 | [Builds](docs/BUILD.md) · [Tests and results](docs/VALIDATION.md) | Exact software versions, desktop tests and six ESP32-S3 compile checks |
 | [Workshop log](docs/DEVICE_LOG.md) · [Sources](docs/SOURCES.md) | Private notes template, manufacturer references and hands-on write-ups |

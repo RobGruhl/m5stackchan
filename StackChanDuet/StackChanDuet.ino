@@ -29,6 +29,8 @@ bool mirrorWasOn = false;
 uint32_t brainAt = 0;
 uint32_t lookAt = 0;
 uint32_t aimFrom = 0;
+uint32_t heldAt = 0;
+size_t hearSteps = 0;
 
 const char* motionLabel() {
   if (locked) return "STOPPED";
@@ -47,6 +49,8 @@ M5Canvas& faceBuffer() {
   static M5Canvas buffer(&M5StackChan.Display());
   return buffer;
 }
+
+bool brainReady(uint32_t now);
 
 void drawControls(M5Canvas& canvas) {
   // Shared by the face and the mirror, so STOP and the camera button never move.
@@ -117,10 +121,10 @@ void drawFace(uint32_t now) {
   }
 
   canvas.setTextSize(2);
-  canvas.drawCenterString(look == LookStep::Thinking ? "Thinking..." : label(f.mood), screenWidth / 2, 154);
+  canvas.drawCenterString(look == LookStep::Thinking ? "Thinking..." : look == LookStep::Listening ? "Listening..." : label(f.mood), screenWidth / 2, 154);
   canvas.setTextSize(1);
   canvas.drawCenterString(f.mood == Mood::Sleepy ? "WAKE" : "SLEEP", 80, 187);
-  canvas.drawCenterString("HELLO", 240, 187);
+  canvas.drawCenterString(brainReady(now) ? "HOLD TO TALK" : "HELLO", 240, 187);
   drawControls(canvas);
   canvas.pushSprite(0, 0);
   M5StackChan.showRgbColor(f.light.r, f.light.g, f.light.b);
@@ -136,6 +140,8 @@ void speakGreeting() {
   if (!M5.Speaker.playWav(greetingWav, sizeof(greetingWav))) Serial.println("Voice unavailable.");
 }
 
+void endLook();
+
 void stopMotion() {
   // Latching software stop. The battery can keep the robot powered after USB removal.
   if (locked) return;
@@ -143,7 +149,8 @@ void stopMotion() {
   armed = false;
   locked = true;
   M5.Speaker.stop();
-  look = LookStep::Idle;
+  if (look == LookStep::Listening) M5.Mic.end();
+  endLook();
   voiceIn.cancel();
 #if DUET_ENABLE_MOTION
   M5StackChan.Motion.stop();
@@ -211,36 +218,104 @@ bool beginLook(uint32_t now) {
   return true;
 }
 
-void sendPicture(const uint8_t* jpeg, size_t size) {
-  char text[80] = "=";
-  Serial.printf("@LOOK %u %08x\n", unsigned(size), unsigned(crc32(jpeg, size)));
-  for (size_t i = 0; i < size; i += 57) {
-    base64Line(jpeg + i, size - i < 57 ? size - i : 57, text + 1);
+uint8_t* picture = nullptr;
+size_t pictureSize = 0;
+// What the laptop may ask for: the picture above, or a recording in the voice memory.
+const uint8_t* outgoing = nullptr;
+size_t outgoingSize = 0;
+
+void offer(const char* kind, const uint8_t* data, size_t size, uint32_t now) {
+  outgoing = data;
+  outgoingSize = size;
+  look = LookStep::Thinking;
+  lookAt = now;
+  brain.react(Mood::Curious, now);
+  Serial.printf("@%s %u %08x\n", kind, unsigned(size), unsigned(crc32(data, size)));
+}
+
+void endLook() {
+  look = LookStep::Idle;
+  free(picture);
+  picture = nullptr;
+  pictureSize = 0;
+  outgoing = nullptr;
+  outgoingSize = 0;
+}
+
+// The speaker and microphone share one sound port, so only one can be open.
+bool beginListening(uint32_t now) {
+  if (look != LookStep::Idle || !voiceIn.data || !brainReady(now)) return false;
+  M5.Speaker.stop();
+  M5.Speaker.end();
+  if (!M5.Mic.begin()) {
+    M5.Speaker.begin();
+    Serial.println("Microphone unavailable.");
+    return false;
+  }
+  hearSteps = 0;
+  heldAt = now;
+  look = LookStep::Listening;
+  brain.react(Mood::Curious, now);
+  return true;
+}
+
+void tickListening(uint32_t now) {
+  if (screen.wasDown) heldAt = now;
+  const bool letGo = elapsed(now, heldAt) >= 200;
+  int16_t* sound = reinterpret_cast<int16_t*>(voiceIn.data);
+  while (!letGo && hearSteps < maxHearSteps && M5.Mic.isRecording() < 2 &&
+         M5.Mic.record(sound + hearSteps * hearStep, hearStep, voiceRate)) {
+    ++hearSteps;
+  }
+  const size_t waiting = M5.Mic.isRecording();
+  if (!letGo && (hearSteps < maxHearSteps || waiting)) return;
+  const size_t done = hearSteps > waiting ? hearSteps - waiting : 0;
+  M5.Mic.end();
+  M5.Speaker.begin();
+  if (done < minHearSteps) {
+    endLook();
+    brain.react(Mood::Calm, now);
+    Serial.println("Hold the button while you talk.");
+  } else {
+    offer("HEAR", voiceIn.data, done * hearStep * 2, now);
+  }
+}
+
+void sendPiece(const char* line) {
+  unsigned start = 0;
+  if (look != LookStep::Thinking || !outgoing || sscanf(line, "get %u", &start) != 1 ||
+      start >= outgoingSize) {
+    Serial.println("@NO");
+    return;
+  }
+  // Some exact byte patterns stalled over USB. Vary the length so a repeat never looks the same.
+  static unsigned tries = 0;
+  Serial.println("#############" + tries++ % 13);
+  for (size_t at = start; at < outgoingSize && at < start + pieceSize; at += pieceLine) {
+    char text[96];
+    const int used = snprintf(text, sizeof(text), "=%u ", unsigned(at));
+    const size_t left = outgoingSize - at;
+    base64Line(outgoing + at, left < pieceLine ? left : pieceLine, text + used);
     Serial.println(text);
   }
-  Serial.println("@END");
 }
 
 void tickLook(uint32_t now) {
   if (look == LookStep::Aiming) {
     if (!mirror::running) {
-      look = LookStep::Idle;
+      endLook();
     } else if (mirror::framesShown - aimFrom >= 12) {
       // The live view gave the camera time to adjust, and showed what it will send.
-      uint8_t* jpeg = nullptr;
-      size_t size = 0;
-      if (!mirror::snapshot(&jpeg, &size)) return;
+      if (!mirror::snapshot(&picture, &pictureSize)) return;
       if (!mirrorWasOn) mirror::stop();
-      sendPicture(jpeg, size);
-      free(jpeg);
-      look = LookStep::Thinking;
-      lookAt = now;
-      brain.react(Mood::Curious, now);
+      offer("LOOK", picture, pictureSize, now);
     }
+  } else if (look == LookStep::Listening) {
+    tickListening(now);
   } else if (look == LookStep::Thinking) {
     if (brain.mood != Mood::Curious) brain.react(Mood::Curious, now);
     if (elapsed(now, lookAt) >= 60000) {
-      look = LookStep::Idle;
+      endLook();
       Serial.println("No answer from the laptop.");
     }
   }
@@ -251,6 +326,7 @@ void beginVoice(const char* line, uint32_t now) {
   // Words are only accepted as the answer to a tap.
   const bool ok = look == LookStep::Thinking && !M5.Speaker.isPlaying() &&
                   sscanf(line, "say %u %x", &size, &crc) == 2 && voiceIn.begin(size, crc, now);
+  if (ok) outgoing = nullptr;  // The words reuse the recording's memory.
   Serial.println(ok ? "@READY" : "@NO");
 }
 
@@ -259,11 +335,11 @@ void readVoice(int byte, uint32_t now) {
     case VoiceEvent::None: break;
     case VoiceEvent::Block: Serial.println("@MORE"); break;
     case VoiceEvent::Bad:
-      look = LookStep::Idle;
+      endLook();
       Serial.println("@BAD");
       break;
     case VoiceEvent::Done:
-      look = LookStep::Idle;
+      endLook();
       brain.react(Mood::Happy, now);
       M5.Speaker.setVolume(voiceVolume);
       M5.Speaker.playRaw(reinterpret_cast<const int16_t*>(voiceIn.data), voiceIn.got / 2, voiceRate);
@@ -301,6 +377,18 @@ void runCommand(const char* line, uint32_t now) {
   if (!strcmp(line, "brain")) {
     brainSeen = true;
     brainAt = now;
+    return;
+  }
+  if (!strncmp(line, "get ", 4)) {
+    sendPiece(line);
+    return;
+  }
+  if (!strcmp(line, "skip")) {
+    // The laptop gave up on this tap.
+    if (look == LookStep::Thinking) {
+      endLook();
+      if (!locked) brain.react(Mood::Calm, now);
+    }
     return;
   }
   if (!strncmp(line, "say ", 4)) {
@@ -387,7 +475,7 @@ void handleTouch(uint32_t now) {
       brain.react(brain.mood == Mood::Sleepy ? Mood::Calm : Mood::Sleepy, now);
       break;
     case ScreenEvent::Hello:
-      if (!mirror::running) localHello(now);
+      if (!mirror::running && look == LookStep::Idle && !beginListening(now)) localHello(now);
       break;
     case ScreenEvent::None: break;
   }
@@ -426,7 +514,7 @@ void loop() {
   }
   if (voiceIn.expired(now)) {
     voiceIn.cancel();
-    look = LookStep::Idle;
+    endLook();
     Serial.println("@BAD");
   }
   for (size_t i = 0; i < (voiceIn.active() ? voiceBlock : 64) && Serial.available(); ++i) {

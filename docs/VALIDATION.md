@@ -45,7 +45,8 @@ December 26, 2026 · Windows 11 · same board package and library versions
 - **Uploads** — Every upload to robot 1 passed esptool's hash check. The face, touch and mint-green Happy lights worked.
 - **Voice** — The greeting was very quiet at volume 48 and worked at 204.
 - **Mirror** — The camera picture appeared on the screen. The sensor's own mirror setting made no visible difference, so the sketch reverses each row. The picture was then confirmed as mirrored.
-- **Claude as the brain** — Of the first four head taps, three snapshots were described in 2 to 3 seconds and the robot accepted the spoken answers. One picture arrived damaged and was refused. The cause is not known yet.
+- **Claude as the brain** — Of the first four head taps, three snapshots were described in 2 to 3 seconds and the robot accepted the spoken answers. One picture arrived damaged and was refused. The cause is not known. Pieces are now requested again when they go missing.
+- **Talking and piece-by-piece transfer** — Desktop tests and the ESP32 build pass. Not yet tried on a robot.
 - **Still to check** — STOP during speech, the mirror or a Claude answer, starting on battery, factory restore, motion, radio and robot 2.
 
 ## Optional audio design
